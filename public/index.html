@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🐑 Ovejas al Rescate — Estadios y Ranking</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="sky-bg" aria-hidden="true">
+    <div class="cloud c1"></div>
+    <div class="cloud c2"></div>
+    <div class="cloud c3"></div>
+  </div>
+
+  <canvas id="fxCanvas"></canvas>
+
+  <div class="container">
+    <header class="header">
+      <div class="logo-badge">🐑</div>
+      <div>
+        <h1>Ovejas al Rescate</h1>
+        <p>Individual • Todos contra Todos • Equipos 2v2 • Cooperativo • Espectador</p>
+      </div>
+    </header>
+
+    <!-- LOBBY INICIAL -->
+    <section id="lobby" class="lobby-grid">
+      <div class="game-card">
+        <div class="card-title">🌱 Crear Partida</div>
+        <label>Tu Apodo</label>
+        <input type="text" id="nickCreate" maxlength="14" placeholder="Ej. Luis" />
+
+        <label>Modalidad</label>
+        <select id="modeSelect">
+          <option value="solo">🐺 Individual vs Lobo Bot IA</option>
+          <option value="teams">🔵🔴 Equipos 2 vs 2 (Azul vs Rojo)</option>
+          <option value="ffa">⚔️ Todos contra Todos (2 a 4)</option>
+          <option value="coop">🤝 Cooperativo Online (2 a 4)</option>
+        </select>
+
+        <label>Tamaño de Estadio</label>
+        <select id="stadiumSelect">
+          <option value="7">🌱 Pradera Chica (7x7 • 3 ovejas)</option>
+          <option value="9">🏟️ Estadio Mediano (9x9 • 4 ovejas)</option>
+          <option value="10">🏆 Gran Estadio (10x10 • 5 ovejas)</option>
+        </select>
+
+        <div id="levelBox" class="hidden">
+          <label>Nivel Cooperativo</label>
+          <select id="levelSelect">
+            <option value="1">Nivel 1: Pradera Soleada</option>
+            <option value="2">Nivel 2: Bosque Neblinoso</option>
+            <option value="3">Nivel 3: Valle del Lobo</option>
+          </select>
+        </div>
+
+        <button id="createBtn" class="arcade-btn yellow full">🚀 Crear Sala</button>
+      </div>
+
+      <div class="game-card">
+        <div class="card-title">🚪 Unirse a una Sala</div>
+        <label>Tu Apodo</label>
+        <input type="text" id="nickJoin" maxlength="14" placeholder="Ej. Edwin" />
+
+        <label>Código de Sala (4 letras)</label>
+        <input type="text" id="codeInput" maxlength="4" placeholder="Ej. B7K4" autocomplete="off" />
+
+        <div class="btn-row">
+          <button id="joinBtn" class="arcade-btn green">🎮 Jugar</button>
+          <button id="specBtn" class="arcade-btn blue">👁️ Espectador</button>
+        </div>
+      </div>
+
+      <div class="game-card">
+        <div class="card-title">🎁 Reglas y Poderes</div>
+        <ul class="rules-list">
+          <li><span>⏱️</span> <strong>Cronómetro (30s):</strong> Tienes 30 seg por turno para pensar tu jugada.</li>
+          <li><span>🎁</span> <strong>Cofres Dorados:</strong> Te regalan Radar, Bomba, Tractor, Escudo o ⚡ Tiro Extra.</li>
+          <li><span>🛡️</span> <strong>Cerca Escudo:</strong> Ponla en tu pradera o la de tu aliado para bloquear 1 tiro.</li>
+          <li><span>🏆</span> <strong>Tabla en Vivo:</strong> Sigue quién va liderando y quién ya fue eliminado.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ARENA DE JUEGO -->
+    <section id="arena" class="hidden">
+      <div class="hud-bar">
+        <div class="hud-left">
+          <span class="hud-pill code-pill" id="roomPill">SALA: ----</span>
+          <span class="hud-pill role-pill" id="rolePill">ROL: ---</span>
+          <span class="hud-pill weather-pill" id="weatherPill">☀️ Soleado</span>
+          <span class="hud-pill spec-pill" id="specPill">👁️ 0</span>
+        </div>
+        <div id="turnBanner" class="turn-banner">Esperando...</div>
+        <div class="hud-right">
+          <span class="hud-pill timer-pill hidden" id="timerPill">⏱️ 30s</span>
+          <span id="shotsBox" class="hud-pill shots-pill hidden">⏳ Turnos: <strong id="shotsVal">0</strong></span>
+          <button id="muteBtn" class="mute-btn" title="Silenciar / Activar sonido">🔊</button>
+        </div>
+      </div>
+
+      <!-- SALA DE ESPERA -->
+      <div id="waitingRoomBox" class="game-card waiting-box hidden">
+        <h3>🚪 Sala de Espera (<span id="playerCountLabel">1</span>/4 Pastores)</h3>
+        <div id="teamPicker" class="btn-row team-picker hidden">
+          <button id="pickBlueBtn" class="arcade-btn blue">🔵 Unirme a Equipo Azul</button>
+          <button id="pickRedBtn" class="arcade-btn red">🔴 Unirme a Equipo Rojo</button>
+        </div>
+        <div id="waitingPlayersList" class="players-chips"></div>
+        <button id="startMatchBtn" class="arcade-btn green hidden">🚀 Iniciar Partida Ahora</button>
+      </div>
+
+      <!-- COLOCACIÓN MANUAL -->
+      <div id="setupBar" class="toolbar hidden">
+        <div class="setup-info">
+          🐑 Colocando oveja: <strong id="placingSizeLabel">3</strong> | <strong id="orientLabel">Horizontal</strong>
+        </div>
+        <button id="rotateBtn" class="arcade-btn blue">🔄 Rotar (Tecla R)</button>
+        <button id="randomPlaceBtn" class="arcade-btn yellow">🔀 Aleatorio</button>
+        <button id="confirmReadyBtn" class="arcade-btn green" disabled>✅ ¡Listo!</button>
+      </div>
+
+      <!-- HABILIDADES -->
+      <div id="toolbar" class="toolbar hidden">
+        <button class="tool-btn active" data-tool="normal">
+          <span class="tool-icon">🎯</span>
+          <span class="tool-info"><strong>Buscar</strong><small>1 casilla (∞)</small></span>
+        </button>
+        <button class="tool-btn" data-tool="radar" id="btnRadar">
+          <span class="tool-icon">🐕</span>
+          <span class="tool-info"><strong>Radar 2x2</strong><small>Quedan <span id="radarCount">1</span></small></span>
+        </button>
+        <button class="tool-btn" data-tool="bomb" id="btnBomb">
+          <span class="tool-icon">💣</span>
+          <span class="tool-info"><strong>Bomba (+)</strong><small>Quedan <span id="bombCount">0</span></small></span>
+        </button>
+        <button class="tool-btn" data-tool="tractor" id="btnTractor">
+          <span class="tool-icon">🚜</span>
+          <span class="tool-info"><strong>Tractor (3)</strong><small>Quedan <span id="tractorCount">0</span></small></span>
+        </button>
+        <button class="tool-btn" data-tool="shield" id="btnShield">
+          <span class="tool-icon">🛡️</span>
+          <span class="tool-info"><strong>Escudo</strong><small>Quedan <span id="shieldCount">1</span></small></span>
+        </button>
+      </div>
+
+      <!-- DIRECTOR ESPECTADOR -->
+      <div id="directorBar" class="toolbar hidden">
+        <div class="setup-info">📺 Modo Espectador Director</div>
+        <button id="toggleRevealBtn" class="arcade-btn yellow">👁️ Mostrar Ovejas Ocultas: OFF</button>
+      </div>
+
+      <!-- TABLEROS + SIDEBAR -->
+      <div class="main-layout">
+        <div class="boards-wrap">
+          <div class="game-card board-card" id="leftBoardBox">
+            <div class="board-header">
+              <h3 id="leftTitle">🐑 Tu Pradera</h3>
+              <span class="hint-tag" id="leftHint">Defensa</span>
+            </div>
+            <div id="leftGrid" class="meadow-grid"></div>
+          </div>
+
+          <div class="game-card board-card" id="rightBoardBox">
+            <div class="board-header">
+              <h3 id="rightTitle">🎯 Pradera Rival</h3>
+              <span class="hint-tag" id="toolHint">Modo: 🎯 1 casilla</span>
+            </div>
+            <div id="rivalTabs" class="rival-tabs hidden"></div>
+            <div id="rightGrid" class="meadow-grid"></div>
+          </div>
+        </div>
+
+        <aside class="sidebar">
+          <div class="game-card">
+            <div class="card-title" id="gameTitle">🏆 Tabla de Posiciones</div>
+            <div id="leaderboardBox"></div>
+          </div>
+
+          <div class="game-card emote-card">
+            <div class="card-title">💬 Emotes en Vivo</div>
+            <div class="emote-row">
+              <button class="emote-btn" data-e="🐑">🐑</button>
+              <button class="emote-btn" data-e="😂">😂</button>
+              <button class="emote-btn" data-e="😱">😱</button>
+              <button class="emote-btn" data-e="🔥">🔥</button>
+              <button class="emote-btn" data-e="👏">👏</button>
+            </div>
+          </div>
+
+          <div id="endCard" class="game-card end-card hidden">
+            <h3 id="endTitle">Fin</h3>
+            <div class="btn-row">
+              <button id="replayBtn" class="arcade-btn yellow">🔄 Repetir</button>
+              <button id="nextLvlBtn" class="arcade-btn green hidden">Siguiente ➡</button>
+            </div>
+          </div>
+
+          <div class="game-card">
+            <div class="card-title">📜 Bitácora en Vivo</div>
+            <ul id="logList" class="logs"></ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
