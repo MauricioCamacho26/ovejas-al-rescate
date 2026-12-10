@@ -1,6 +1,6 @@
 const socket = io();
 
-// Sesión única por pestaña/dispositivo (persiste al recargar o reconectar)
+// Sesión única por pestaña/dispositivo
 let sessionId = sessionStorage.getItem('ovejas_session_id');
 if (!sessionId) {
   sessionId = 'sess_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -8,30 +8,20 @@ if (!sessionId) {
 }
 
 let myId = sessionId;
-let myRole = null;
 let myName = sessionStorage.getItem('ovejas_nick') || 'Pastor';
 let roomCode = sessionStorage.getItem('ovejas_room') || null;
 let lastState = null;
 let selectedTool = 'normal';
-let selectedRivalId = null;
-let spectatorRevealAll = false;
+let horizontal = true;
 let isMuted = false;
 
-let placedSheep = [];
-let horizontal = true;
-let lastPhase = null;
+let lastTurnId = null;
+let lastFocusedBoard = null;
 
-// Reconexión automática si el jugador ya estaba en una sala
 socket.on('connect', () => {
   const savedRoom = sessionStorage.getItem('ovejas_room');
-  const savedRole = sessionStorage.getItem('ovejas_role');
   if (savedRoom) {
-    socket.emit('joinRoom', {
-      code: savedRoom,
-      asSpectator: savedRole === 'spectator',
-      nickname: myName,
-      sessionId
-    });
+    socket.emit('joinRoom', { code: savedRoom, nickname: myName, sessionId });
   }
 });
 
@@ -43,7 +33,6 @@ const ctx = canvas.getContext('2d');
 let particles = [];
 let rings = [];
 let projectiles = [];
-let rainDrops = [];
 
 function resizeCanvas() {
   canvas.width = window.innerWidth;
@@ -114,23 +103,6 @@ function spawnFloatText(x, y, text, color) {
 
 function animateFX() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  if (lastState?.game?.weather === 'storm') {
-    if (rainDrops.length < 70) {
-      rainDrops.push({ x: Math.random() * canvas.width, y: -20, len: 14 + Math.random() * 10, vy: 11 + Math.random() * 5 });
-    }
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
-    ctx.lineWidth = 2;
-    for (let i = rainDrops.length - 1; i >= 0; i--) {
-      const d = rainDrops[i];
-      d.y += d.vy; d.x -= 2;
-      ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - 3, d.y + d.len); ctx.stroke();
-      if (d.y > canvas.height) rainDrops.splice(i, 1);
-    }
-  } else {
-    rainDrops = [];
-  }
-
   for (let i = projectiles.length - 1; i >= 0; i--) {
     const pr = projectiles[i];
     pr.t += pr.speed;
@@ -140,7 +112,6 @@ function animateFX() {
     ctx.font = '28px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(pr.emoji, x, y);
   }
-
   for (let i = rings.length - 1; i >= 0; i--) {
     const r = rings[i];
     r.radius += (r.maxRadius - r.radius) * 0.16;
@@ -149,7 +120,6 @@ function animateFX() {
     ctx.beginPath(); ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
     ctx.strokeStyle = r.color; ctx.globalAlpha = r.life; ctx.lineWidth = 4; ctx.stroke();
   }
-
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.x += p.vx; p.y += p.vy; p.vy += p.gravity; p.life -= p.decay;
@@ -164,7 +134,7 @@ function animateFX() {
 animateFX();
 
 /* =========================================================
-   SONIDOS WEB AUDIO API + MUTE
+   SONIDOS WEB AUDIO API
    ========================================================= */
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 function playSFX(type) {
@@ -222,29 +192,49 @@ document.getElementById('muteBtn').addEventListener('click', () => {
 
 document.getElementById('leaveBtn').addEventListener('click', () => {
   sessionStorage.removeItem('ovejas_room');
-  sessionStorage.removeItem('ovejas_role');
   location.reload();
 });
 
 /* =========================================================
+   AVISO GRANDE DE TURNO Y CÁMARA AUTOMÁTICA
+   ========================================================= */
+let overlayTimer = null;
+function showTurnOverlay(text, isMine) {
+  const overlay = document.getElementById('turnOverlay');
+  const box = document.getElementById('turnOverlayText');
+  box.textContent = text;
+  box.className = `turn-overlay-box ${isMine ? 'my-turn' : ''}`;
+  overlay.classList.remove('hidden');
+  void box.offsetWidth;
+  if (overlayTimer) clearTimeout(overlayTimer);
+  overlayTimer = setTimeout(() => overlay.classList.add('hidden'), 1550);
+}
+
+function focusCameraOn(side) {
+  const leftBox = document.getElementById('leftBoardBox');
+  const rightBox = document.getElementById('rightBoardBox');
+
+  leftBox.classList.toggle('board-active', side === 'left');
+  leftBox.classList.toggle('board-dimmed', side === 'right');
+  rightBox.classList.toggle('board-active', side === 'right');
+  rightBox.classList.toggle('board-dimmed', side === 'left');
+
+  if (side && side !== lastFocusedBoard) {
+    lastFocusedBoard = side;
+    const targetEl = side === 'left' ? leftBox : rightBox;
+    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+/* =========================================================
    CONTROLES DE LOBBY Y JUEGO
    ========================================================= */
-const modeSelect = document.getElementById('modeSelect');
-const levelBox = document.getElementById('levelBox');
-const levelSelect = document.getElementById('levelSelect');
-const stadiumSelect = document.getElementById('stadiumSelect');
-
-modeSelect.addEventListener('change', () => {
-  levelBox.classList.toggle('hidden', modeSelect.value !== 'coop');
-});
-
 document.getElementById('createBtn').addEventListener('click', () => {
   myName = document.getElementById('nickCreate').value.trim() || 'Pastor 1';
   sessionStorage.setItem('ovejas_nick', myName);
   socket.emit('createRoom', {
-    mode: modeSelect.value,
-    level: levelSelect.value,
-    gridSize: Number(stadiumSelect.value),
+    mode: document.getElementById('modeSelect').value,
+    gridSize: Number(document.getElementById('stadiumSelect').value),
     nickname: myName,
     sessionId
   });
@@ -255,18 +245,6 @@ document.getElementById('joinBtn').addEventListener('click', () => {
   sessionStorage.setItem('ovejas_nick', myName);
   socket.emit('joinRoom', {
     code: document.getElementById('codeInput').value,
-    asSpectator: false,
-    nickname: myName,
-    sessionId
-  });
-});
-
-document.getElementById('specBtn').addEventListener('click', () => {
-  myName = document.getElementById('nickJoin').value.trim() || 'Espectador';
-  sessionStorage.setItem('ovejas_nick', myName);
-  socket.emit('joinRoom', {
-    code: document.getElementById('codeInput').value,
-    asSpectator: true,
     nickname: myName,
     sessionId
   });
@@ -280,12 +258,6 @@ document.querySelectorAll('.emote-btn').forEach(btn => {
   btn.addEventListener('click', () => socket.emit('sendEmote', { code: roomCode, emoji: btn.dataset.e, senderName: myName }));
 });
 
-document.getElementById('toggleRevealBtn').addEventListener('click', () => {
-  spectatorRevealAll = !spectatorRevealAll;
-  document.getElementById('toggleRevealBtn').textContent = `👁️ Mostrar Ovejas Ocultas: ${spectatorRevealAll ? 'ON' : 'OFF'}`;
-  renderState(lastState);
-});
-
 function toggleOrientation() {
   horizontal = !horizontal;
   document.getElementById('orientLabel').textContent = horizontal ? 'Horizontal' : 'Vertical';
@@ -295,57 +267,10 @@ window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'r' && lastState?.game?.phase === 'setup') toggleOrientation();
 });
 
-document.getElementById('randomPlaceBtn').addEventListener('click', () => {
-  if (!lastState) return;
-  const size = lastState.game.gridSize;
-  const sheepSizes = lastState.game.sheepSizes;
-  placedSheep = [];
-  const used = new Set();
-
-  for (const len of sheepSizes) {
-    let ok = false, guard = 0;
-    while (!ok && guard < 400) {
-      guard++;
-      const horiz = Math.random() < 0.5;
-      const r = Math.floor(Math.random() * size);
-      const c = Math.floor(Math.random() * size);
-      const coords = [];
-      for (let i = 0; i < len; i++) {
-        const nr = horiz ? r : r + i, nc = horiz ? c + i : c;
-        if (nr < size && nc < size && !used.has(`${nr},${nc}`)) coords.push([nr, nc]);
-      }
-      if (coords.length === len) {
-        coords.forEach(([sr, sc]) => used.add(`${sr},${sc}`));
-        placedSheep.push(coords);
-        ok = true;
-      }
-    }
-  }
-  renderState(lastState);
-});
-
-document.getElementById('confirmReadyBtn').addEventListener('click', () => {
-  if (!lastState || placedSheep.length < lastState.game.sheepSizes.length) return;
-  socket.emit('submitPlacement', { code: roomCode, sheepPlacements: placedSheep, sessionId });
-});
-
-document.getElementById('replayBtn').addEventListener('click', () => {
-  placedSheep = [];
-  socket.emit('restartGame', { code: roomCode, sessionId });
-});
-document.getElementById('nextLvlBtn').addEventListener('click', () => {
-  placedSheep = [];
-  const next = Math.min(3, (lastState?.game?.level || 1) + 1);
-  socket.emit('restartGame', { code: roomCode, nextLevel: next, sessionId });
-});
-
-const toolHints = {
-  normal: 'Modo: 🎯 1 casilla',
-  radar: 'Modo: 🐕 Radar 2x2',
-  bomb: 'Modo: 💣 Bomba Cruz (+)',
-  tractor: 'Modo: 🚜 Tractor (3 en línea)',
-  shield: 'Modo: 🛡️ Escudo (Tu Pradera / Aliado)'
-};
+document.getElementById('randomPlaceBtn').addEventListener('click', () => socket.emit('randomSetup', { code: roomCode, sessionId }));
+document.getElementById('clearPlaceBtn').addEventListener('click', () => socket.emit('clearSetup', { code: roomCode, sessionId }));
+document.getElementById('confirmReadyBtn').addEventListener('click', () => socket.emit('confirmTeamReady', { code: roomCode, sessionId }));
+document.getElementById('replayBtn').addEventListener('click', () => socket.emit('restartGame', { code: roomCode, sessionId }));
 
 document.querySelectorAll('.tool-btn').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -353,7 +278,6 @@ document.querySelectorAll('.tool-btn').forEach(btn => {
     selectedTool = btn.dataset.tool;
     document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    document.getElementById('toolHint').textContent = toolHints[selectedTool];
     renderState(lastState);
   });
 });
@@ -362,27 +286,17 @@ document.querySelectorAll('.tool-btn').forEach(btn => {
    EVENTOS SOCKET.IO
    ========================================================= */
 socket.on('errorMsg', (msg) => {
-  if (msg === 'No existe esa sala.') {
-    sessionStorage.removeItem('ovejas_room');
-    sessionStorage.removeItem('ovejas_role');
-  }
+  if (msg === 'No existe esa sala.') sessionStorage.removeItem('ovejas_room');
   alert(msg);
 });
 
-socket.on('joinedRoom', ({ myId: id, role, state }) => {
+socket.on('joinedRoom', ({ myId: id, state }) => {
   myId = id;
-  myRole = role;
   roomCode = state.code;
   sessionStorage.setItem('ovejas_room', roomCode);
-  sessionStorage.setItem('ovejas_role', role);
-
   document.getElementById('lobby').classList.add('hidden');
   document.getElementById('arena').classList.remove('hidden');
-
-  const me = state.game.players.find(p => p.id === myId);
   document.getElementById('roomPill').textContent = `SALA: ${state.code}`;
-  document.getElementById('rolePill').textContent = role === 'spectator' ? '👁️ ESPECTADOR' : `🐑 ${me?.name || myName}`;
-  document.getElementById('directorBar').classList.toggle('hidden', role !== 'spectator');
   renderState(state);
 });
 
@@ -402,10 +316,14 @@ socket.on('emoteEvent', ({ emoji, senderName }) => {
   setTimeout(() => el.remove(), 1100);
 });
 
-socket.on('fxEvent', ({ type, board, cells, label, confetti }) => {
-  const gridId = board === 'left' ? 'leftGrid' : 'rightGrid';
+socket.on('fxEvent', ({ type, targetTeam, cells, label, confetti }) => {
+  if (!lastState) return;
+  const me = lastState.game.players.find(p => p.id === myId);
+  const myTeam = me?.team || 'blue';
+  const isLeft = targetTeam === myTeam;
+  const gridId = isLeft ? 'leftGrid' : 'rightGrid';
   const gridEl = document.getElementById(gridId);
-  const startRect = document.getElementById(board === 'left' ? 'rightBoardBox' : 'leftBoardBox').getBoundingClientRect();
+  const startRect = document.getElementById(isLeft ? 'rightBoardBox' : 'leftBoardBox').getBoundingClientRect();
 
   if (confetti) spawnConfetti();
 
@@ -426,7 +344,7 @@ socket.on('fxEvent', ({ type, board, cells, label, confetti }) => {
         if (txt) spawnFloatText(tx, ty - 12, txt, type === 'chest' ? '#fde047' : '#ffffff');
 
         if (type === 'bomb' || type === 'tractor' || type === 'hit') {
-          const box = document.getElementById(board === 'left' ? 'leftBoardBox' : 'rightBoardBox');
+          const box = document.getElementById(isLeft ? 'leftBoardBox' : 'rightBoardBox');
           box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake');
         }
       });
@@ -439,72 +357,26 @@ socket.on('fxEvent', ({ type, board, cells, label, confetti }) => {
 socket.on('stateUpdate', (state) => renderState(state));
 
 /* =========================================================
-   RENDERIZADO Y TABLA DE POSICIONES
+   RENDERIZADO
    ========================================================= */
 function clearPreviews(el) {
   el.querySelectorAll('.tile').forEach(t => t.classList.remove('preview-ok', 'preview-bad', 'preview-radar', 'preview-bomb', 'preview-shield'));
 }
 
-function getPlacementCoords(r, c, size) {
-  const coords = [];
-  for (let i = 0; i < size; i++) coords.push([horizontal ? r : r + i, horizontal ? c + i : c]);
-  return coords;
-}
-
-function isPlacementValid(coords, gridSize) {
-  const used = new Set(placedSheep.flat().map(([r, c]) => `${r},${c}`));
-  return coords.every(([r, c]) => r >= 0 && r < gridSize && c >= 0 && c < gridSize && !used.has(`${r},${c}`));
-}
-
 function renderLeaderboard(g) {
   const box = document.getElementById('leaderboardBox');
-  if (g.mode === 'coop') {
-    const sorted = [...g.players].sort((a, b) => b.hitsDealt - a.hitsDealt);
-    box.innerHTML = `
-      <div style="margin-bottom:8px; font-size:0.88rem;">
-        🐑 Ovejas rescatadas: <strong>${g.enemy.foundCount}/${g.enemy.totalSheep}</strong>
-      </div>
-      <table class="rank-table">
-        <thead><tr><th>#</th><th>Pastor</th><th>Aciertos</th></tr></thead>
-        <tbody>
-          ${sorted.map((p, i) => `
-            <tr class="rank-row ${i === 0 ? 'leader' : ''}">
-              <td>${i === 0 ? '👑' : i + 1}</td>
-              <td>${p.name}</td>
-              <td>🎯 ${p.hitsDealt}</td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    `;
-    return;
-  }
-
-  const ranked = [...g.players].sort((a, b) => {
-    if (a.alive !== b.alive) return a.alive ? -1 : 1;
-    if (b.hitsDealt !== a.hitsDealt) return b.hitsDealt - a.hitsDealt;
-    return a.foundCount - b.foundCount;
-  });
-
+  const sorted = [...g.players].sort((a, b) => b.hitsDealt - a.hitsDealt);
   box.innerHTML = `
     <table class="rank-table">
-      <thead><tr><th>#</th><th>Jugador</th><th>🎯</th><th>Estado</th></tr></thead>
+      <thead><tr><th>Equipo</th><th>Jugador</th><th>🎯 Aciertos</th></tr></thead>
       <tbody>
-        ${ranked.map((p, i) => {
-          const teamDot = p.team === 'blue' ? '🔵 ' : (p.team === 'red' ? '🔴 ' : '');
-          const isLeader = i === 0 && p.alive;
-          const badge = p.alive
-            ? `<span class="status-badge alive">🐑 ${p.totalSheep - p.foundCount}/${p.totalSheep}</span>`
-            : `<span class="status-badge dead">💀 Eliminado</span>`;
-          return `
-            <tr class="rank-row ${isLeader ? 'leader' : ''} ${!p.alive ? 'eliminated' : ''}">
-              <td>${isLeader ? '👑' : i + 1}</td>
-              <td>${teamDot}${p.name}</td>
-              <td>${p.hitsDealt}</td>
-              <td>${badge}</td>
-            </tr>
-          `;
-        }).join('')}
+        ${sorted.map(p => `
+          <tr class="rank-row ${p.id === g.currentTurnId && g.phase === 'playing' ? 'active-turn' : ''}">
+            <td>${p.team === 'blue' ? '🔵 Azul' : '🔴 Rojo'}</td>
+            <td>${p.name}</td>
+            <td>${p.hitsDealt}</td>
+          </tr>
+        `).join('')}
       </tbody>
     </table>
   `;
@@ -514,25 +386,19 @@ function renderState(state) {
   if (!state) return;
   lastState = state;
   const g = state.game;
-
-  if (g.phase === 'setup' && lastPhase !== 'setup') {
-    placedSheep = [];
-  }
-  lastPhase = g.phase;
-
   const size = g.gridSize;
-  const me = g.players.find(p => p.id === myId);
+  const me = g.players.find(p => p.id === myId) || g.players[0];
+  const myTeam = me.team;
+  const enemyTeam = myTeam === 'blue' ? 'red' : 'blue';
+  const myBoard = g.boards[myTeam];
+  const enemyBoard = g.boards[enemyTeam];
   const isHost = state.hostId === myId;
+  const isMyTurn = g.phase === 'playing' && g.currentTurnId === myId;
 
-  document.body.classList.remove('weather-storm', 'weather-hay');
-  const weatherLabels = { sunny: '☀️ Soleado', hay: '🌟 Lluvia de Heno', storm: '🌧️ Tormenta' };
-  document.getElementById('weatherPill').textContent = weatherLabels[g.weather] || '☀️ Soleado';
-  if (g.weather === 'storm') document.body.classList.add('weather-storm');
-  if (g.weather === 'hay') document.body.classList.add('weather-hay');
-
-  document.getElementById('specPill').textContent = `👁️ ${state.spectatorCount}`;
+  document.getElementById('rolePill').textContent = `${myTeam === 'blue' ? '🔵' : '🔴'} ${me.name}`;
   document.getElementById('gameTitle').textContent = `🏆 ${g.title}`;
 
+  // Cronómetro
   const timerPill = document.getElementById('timerPill');
   timerPill.classList.toggle('hidden', g.phase !== 'playing');
   if (g.phase === 'playing') {
@@ -540,134 +406,102 @@ function renderState(state) {
     timerPill.classList.toggle('urgent', g.turnSecondsLeft <= 5);
   }
 
+  // Sala de espera
   const waitBox = document.getElementById('waitingRoomBox');
   if (g.phase === 'lobby') {
     waitBox.classList.remove('hidden');
     document.getElementById('playerCountLabel').textContent = g.players.length;
-    document.getElementById('teamPicker').classList.toggle('hidden', !(g.mode === 'teams' && myRole === 'player'));
-    document.getElementById('waitingPlayersList').innerHTML = g.players.map(p => {
-      const cls = p.team === 'blue' ? 'team-blue' : (p.team === 'red' ? 'team-red' : '');
-      const icon = p.team === 'blue' ? '🔵' : (p.team === 'red' ? '🔴' : '🐑');
-      return `<span class="chip ${cls}">${icon} ${p.name}</span>`;
-    }).join('');
-    document.getElementById('startMatchBtn').classList.toggle('hidden', !(isHost && g.players.length >= 2));
+    document.getElementById('waitingPlayersList').innerHTML = g.players.map(p =>
+      `<span class="chip ${p.team === 'blue' ? 'team-blue' : 'team-red'}">${p.team === 'blue' ? '🔵' : '🔴'} ${p.name}</span>`
+    ).join('');
+    const canStart = isHost && g.players.some(p => p.team === 'blue') && g.players.some(p => p.team === 'red');
+    document.getElementById('startMatchBtn').classList.toggle('hidden', !canStart);
   } else {
     waitBox.classList.add('hidden');
   }
 
+  // Barra de colocación manual (ovejas, lodo y cofres)
   const setupBar = document.getElementById('setupBar');
-  const inMySetup = g.phase === 'setup' && myRole === 'player' && me && !me.ready;
-  setupBar.classList.toggle('hidden', !inMySetup);
-  if (inMySetup) {
-    const nextSize = g.sheepSizes[placedSheep.length];
-    document.getElementById('placingSizeLabel').textContent = nextSize ? `${nextSize} casillas` : '¡Listas!';
-    document.getElementById('confirmReadyBtn').disabled = placedSheep.length < g.sheepSizes.length;
-  }
-
-  const toolbar = document.getElementById('toolbar');
-  toolbar.classList.toggle('hidden', !(g.phase === 'playing' && myRole === 'player'));
-
-  const ab = g.mode === 'coop' ? g.sharedAbilities : me?.abilities;
-  if (ab && myRole === 'player') {
-    document.getElementById('radarCount').textContent = ab.radar;
-    document.getElementById('bombCount').textContent = ab.bomb;
-    document.getElementById('tractorCount').textContent = ab.tractor;
-    document.getElementById('shieldCount').textContent = ab.shield;
-    document.getElementById('btnRadar').disabled = ab.radar <= 0;
-    document.getElementById('btnBomb').disabled = ab.bomb <= 0;
-    document.getElementById('btnTractor').disabled = ab.tractor <= 0;
-    document.getElementById('btnShield').disabled = ab.shield <= 0 || g.mode === 'coop';
-
-    if ((selectedTool === 'radar' && ab.radar <= 0) || (selectedTool === 'bomb' && ab.bomb <= 0) ||
-        (selectedTool === 'tractor' && ab.tractor <= 0) || (selectedTool === 'shield' && ab.shield <= 0)) {
-      selectedTool = 'normal';
-      document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === 'normal'));
-      document.getElementById('toolHint').textContent = toolHints.normal;
+  const inSetup = g.phase === 'setup' && !myBoard.ready;
+  setupBar.classList.toggle('hidden', !inSetup);
+  if (inSetup) {
+    const nextItem = myBoard.setupQueue[0];
+    let itemTxt = '✅ ¡Todo colocado!';
+    if (nextItem) {
+      if (nextItem.kind === 'sheep') itemTxt = `🐑 Oveja (${nextItem.size} casillas)`;
+      else if (nextItem.kind === 'mud') itemTxt = '🟤 Charco de Lodo (1)';
+      else if (nextItem.kind === 'chest') itemTxt = '🎁 Cofre Dorado (1)';
     }
+    document.getElementById('placingItemLabel').textContent = itemTxt;
+    document.getElementById('confirmReadyBtn').disabled = myBoard.setupQueue.length > 0;
   }
 
-  document.getElementById('shotsBox').classList.toggle('hidden', g.mode !== 'coop');
-  if (g.mode === 'coop') document.getElementById('shotsVal').textContent = g.shotsLeft;
+  // Barra de habilidades
+  const toolbar = document.getElementById('toolbar');
+  toolbar.classList.toggle('hidden', g.phase !== 'playing');
 
+  const ab = me.abilities;
+  document.getElementById('radarCount').textContent = ab.radar;
+  document.getElementById('bombCount').textContent = ab.bomb;
+  document.getElementById('tractorCount').textContent = ab.tractor;
+  document.getElementById('shieldCount').textContent = ab.shield;
+  document.getElementById('btnRadar').disabled = ab.radar <= 0;
+  document.getElementById('btnBomb').disabled = ab.bomb <= 0;
+  document.getElementById('btnTractor').disabled = ab.tractor <= 0;
+  document.getElementById('btnShield').disabled = ab.shield <= 0;
+
+  if ((selectedTool === 'radar' && ab.radar <= 0) || (selectedTool === 'bomb' && ab.bomb <= 0) ||
+      (selectedTool === 'tractor' && ab.tractor <= 0) || (selectedTool === 'shield' && ab.shield <= 0)) {
+    selectedTool = 'normal';
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === 'normal'));
+  }
+
+  // Banner de turno + Aviso grande al cambiar turno
   const banner = document.getElementById('turnBanner');
-  if (g.phase === 'lobby') banner.textContent = `🚪 Esperando jugadores... Código: ${state.code}`;
-  else if (g.phase === 'setup') banner.textContent = me?.ready ? '✅ ¡Listo! Esperando a los demás...' : `🐑 Coloca tus ${g.sheepSizes.length} ovejas`;
-  else if (g.phase === 'playing') {
-    const active = g.players[g.turnIdx];
-    banner.textContent = active?.id === myId ? '✨ ¡ES TU TURNO!' : `⏳ Turno de ${active?.name || '...'}`;
+  banner.classList.toggle('is-my-turn', isMyTurn);
+
+  if (g.phase === 'lobby') {
+    banner.textContent = `🚪 Esperando jugadores... Código: ${state.code}`;
+    lastTurnId = null;
+  } else if (g.phase === 'setup') {
+    banner.textContent = myBoard.ready ? '✅ ¡Tu equipo está listo! Esperando al rival...' : '🗺️ Coloca ovejas, lodo y cofres en tu pradera';
+    lastTurnId = null;
+  } else if (g.phase === 'playing') {
+    banner.textContent = isMyTurn ? '✨ ¡TU TURNO! ✨' : `⏳ Turno de ${g.currentTurnName}`;
+    if (g.currentTurnId !== lastTurnId) {
+      lastTurnId = g.currentTurnId;
+      showTurnOverlay(isMyTurn ? '¡TU TURNO!' : `Turno de ${g.currentTurnName}`, isMyTurn);
+    }
   } else {
     banner.textContent = g.winnerText;
+    lastTurnId = null;
   }
 
-  // Pestañas de rivales / aliados (Jugador vs Jugador)
-  const rivalTabs = document.getElementById('rivalTabs');
-  const tabCandidates = myRole === 'spectator'
-    ? g.players
-    : g.players.filter(p => p.id !== myId);
-
-  if ((g.mode === 'ffa' || g.mode === 'teams' || myRole === 'spectator') && g.mode !== 'coop' && g.phase !== 'lobby') {
-    rivalTabs.classList.remove('hidden');
-    const currentValid = tabCandidates.some(r => r.id === selectedRivalId);
-    if (!selectedRivalId || !currentValid) {
-      const firstEnemy = tabCandidates.find(r => r.alive && (!me?.team || r.team !== me.team));
-      selectedRivalId = (firstEnemy || tabCandidates[0])?.id || null;
+  // Cámara automática: apunta al tablero que corresponde
+  if (g.phase === 'setup') {
+    focusCameraOn('left');
+  } else if (g.phase === 'playing') {
+    if (isMyTurn) {
+      focusCameraOn(selectedTool === 'shield' ? 'left' : 'right');
+    } else {
+      // Si es turno de tu compañero, mira el tablero rival; si es turno del enemigo, mira tu tablero
+      focusCameraOn(g.currentTurnTeam === myTeam ? 'right' : 'left');
     }
-    rivalTabs.innerHTML = tabCandidates.map(r => {
-      const isAlly = me?.team && r.team === me.team && r.id !== myId;
-      const icon = r.team === 'blue' ? '🔵' : (r.team === 'red' ? '🔴' : (r.alive ? '🎯' : '💀'));
-      return `<button type="button" class="rival-tab ${r.id === selectedRivalId ? 'active' : ''} ${isAlly ? 'ally' : ''} ${!r.alive ? 'dead' : ''}" data-rid="${r.id}">
-        ${icon} ${r.name} ${isAlly ? '(Aliado)' : ''}
-      </button>`;
-    }).join('');
-    rivalTabs.querySelectorAll('.rival-tab').forEach(btn => {
-      btn.onclick = () => { selectedRivalId = btn.dataset.rid; renderState(lastState); };
-    });
   } else {
-    rivalTabs.classList.add('hidden');
-    if (g.mode === 'solo') selectedRivalId = 'BOT';
+    focusCameraOn(null);
   }
 
-  const isMyTurn = g.phase === 'playing' && g.currentTurnId === myId;
+  // Títulos y marcadores de tableros
+  document.getElementById('leftTitle').textContent = `🛡️ Tu Equipo (${myTeam === 'blue' ? 'Azul 🔵' : 'Rojo 🔴'})`;
+  document.getElementById('leftScoreTag').textContent = `🐑 Vivas: ${myBoard.totalSheep - myBoard.foundCount}/${myBoard.totalSheep}`;
+  document.getElementById('rightTitle').textContent = `🎯 Equipo Rival (${enemyTeam === 'blue' ? 'Azul 🔵' : 'Rojo 🔴'})`;
+  document.getElementById('rightScoreTag').textContent = `🐑 Encontradas: ${enemyBoard.foundCount}/${enemyBoard.totalSheep}`;
 
-  const leftPlayer = me || g.players[0];
-  let leftGridData = leftPlayer ? leftPlayer.ownGrid : Array.from({ length: size }, () => Array(size).fill(0));
-  if (inMySetup) {
-    leftGridData = Array.from({ length: size }, () => Array(size).fill(0));
-    placedSheep.flat().forEach(([r, c]) => { leftGridData[r][c] = 1; });
-  }
-  const canShieldOwn = isMyTurn && selectedTool === 'shield' && myRole === 'player';
-  renderGrid('leftGrid', leftGridData, size, [], leftPlayer?.shields || [], inMySetup ? 'setup' : (canShieldOwn ? 'shield' : 'none'), true, leftPlayer?.id);
+  const leftMode = inSetup ? 'setup' : (isMyTurn && selectedTool === 'shield' ? 'shield' : 'none');
+  const rightMode = isMyTurn && selectedTool !== 'shield' ? 'attack' : 'none';
 
-  if (g.mode === 'coop') {
-    document.getElementById('rightTitle').textContent = '🌿 Pradera Salvaje';
-    const showSecret = myRole === 'spectator' && spectatorRevealAll;
-    renderGrid('rightGrid', showSecret ? g.enemy.ownGrid : g.enemy.publicGrid, size, g.enemy.radarMarks, [], isMyTurn ? 'attack' : 'none', showSecret, 'ENEMY');
-  } else {
-    const targetP = g.players.find(p => p.id === selectedRivalId)
-      || g.players.find(p => p.id !== myId && p.alive)
-      || g.players.find(p => p.id !== myId)
-      || g.players[0];
-
-    const isAlly = me?.team && targetP?.team === me.team && targetP.id !== myId;
-    document.getElementById('rightTitle').textContent = `${isAlly ? '🤝 Aliado' : '🎯 Pradera de'} ${targetP?.name || 'Rival'}`;
-    const showSecret = (myRole === 'spectator' && spectatorRevealAll) || isAlly;
-
-    let rightMode = 'none';
-    if (isMyTurn && targetP && targetP.alive) {
-      if (isAlly && selectedTool === 'shield') rightMode = 'shield';
-      else if (!isAlly && targetP.id !== myId && selectedTool !== 'shield') rightMode = 'attack';
-    }
-    renderGrid(
-      'rightGrid',
-      targetP ? (showSecret ? targetP.ownGrid : targetP.publicGrid) : Array.from({ length: size }, () => Array(size).fill(0)),
-      size,
-      targetP?.radarMarks || [],
-      targetP?.shields || [],
-      rightMode,
-      showSecret,
-      targetP?.id || null
-    );
-  }
+  renderGrid('leftGrid', myBoard.ownGrid, size, [], myBoard.shields, leftMode, true, myBoard.setupQueue[0] || null);
+  renderGrid('rightGrid', enemyBoard.publicGrid, size, enemyBoard.radarMarks, enemyBoard.shields, rightMode, false, null);
 
   renderLeaderboard(g);
 
@@ -676,8 +510,6 @@ function renderState(state) {
     endCard.classList.remove('hidden');
     document.getElementById('endTitle').textContent = g.winnerText;
     document.getElementById('replayBtn').classList.toggle('hidden', !isHost);
-    const coopWon = g.mode === 'coop' && g.enemy.foundCount === g.enemy.totalSheep;
-    document.getElementById('nextLvlBtn').classList.toggle('hidden', !(isHost && coopWon && g.level < 3));
   } else {
     endCard.classList.add('hidden');
   }
@@ -685,7 +517,7 @@ function renderState(state) {
   document.getElementById('logList').innerHTML = g.logs.map(l => `<li>${l}</li>`).join('');
 }
 
-function renderGrid(containerId, grid, size, radarMarks, shields, interactionMode, showOwn, targetId = null) {
+function renderGrid(containerId, grid, size, radarMarks, shields, interactionMode, showOwn, nextSetupItem) {
   const el = document.getElementById(containerId);
   el.style.setProperty('--grid-size', size);
   el.innerHTML = '';
@@ -716,13 +548,19 @@ function renderGrid(containerId, grid, size, radarMarks, shields, interactionMod
 
       cell.appendChild(emoji);
 
-      if (interactionMode === 'setup' && lastState && placedSheep.length < lastState.game.sheepSizes.length) {
+      // Colocación manual (ovejas, lodo y cofres)
+      if (interactionMode === 'setup' && nextSetupItem) {
         cell.classList.add('clickable');
-        const nextSize = lastState.game.sheepSizes[placedSheep.length];
         cell.addEventListener('mouseenter', () => {
           clearPreviews(el);
-          const coords = getPlacementCoords(r, c, nextSize);
-          const valid = isPlacementValid(coords, size);
+          const coords = [];
+          let valid = true;
+          for (let i = 0; i < nextSetupItem.size; i++) {
+            const nr = horizontal ? r : r + i;
+            const nc = horizontal ? c + i : c;
+            if (nr < 0 || nr >= size || nc < 0 || nc >= size || grid[nr][nc] !== 0) valid = false;
+            coords.push([nr, nc]);
+          }
           coords.forEach(([nr, nc]) => {
             const t = el.querySelector(`[data-r="${nr}"][data-c="${nc}"]`);
             if (t) t.classList.add(valid ? 'preview-ok' : 'preview-bad');
@@ -730,18 +568,20 @@ function renderGrid(containerId, grid, size, radarMarks, shields, interactionMod
         });
         cell.addEventListener('mouseleave', () => clearPreviews(el));
         cell.addEventListener('click', () => {
-          const coords = getPlacementCoords(r, c, nextSize);
-          if (isPlacementValid(coords, size)) { placedSheep.push(coords); playSFX('hit'); renderState(lastState); }
+          playSFX('hit');
+          socket.emit('placeSetupItem', { code: roomCode, r, c, horizontal, sessionId });
         });
       }
 
-      if (interactionMode === 'shield' && !shields.includes(key)) {
+      // Escudo en tu propio tablero
+      if (interactionMode === 'shield' && !shields.includes(key) && (val === 0 || val === 1 || val === 4 || val === 6)) {
         cell.classList.add('clickable');
         cell.addEventListener('mouseenter', () => { clearPreviews(el); cell.classList.add('preview-shield'); });
         cell.addEventListener('mouseleave', () => clearPreviews(el));
-        cell.addEventListener('click', () => socket.emit('placeShield', { code: roomCode, targetId, r, c, sessionId }));
+        cell.addEventListener('click', () => socket.emit('placeShield', { code: roomCode, r, c, sessionId }));
       }
 
+      // Ataque en tablero rival
       if (interactionMode === 'attack' && (selectedTool !== 'normal' || val === 0)) {
         cell.classList.add('clickable');
         cell.addEventListener('mouseenter', () => {
@@ -758,7 +598,7 @@ function renderGrid(containerId, grid, size, radarMarks, shields, interactionMod
         cell.addEventListener('mouseleave', () => clearPreviews(el));
         cell.addEventListener('click', () => {
           clearPreviews(el);
-          socket.emit('useAction', { code: roomCode, targetId, r, c, tool: selectedTool, sessionId });
+          socket.emit('useAction', { code: roomCode, r, c, tool: selectedTool, sessionId });
         });
       }
 
