@@ -1,7 +1,7 @@
 {
   "name": "ovejas-al-rescate",
-  "version": "1.0.0",
-  "description": "Battleship táctico animado de ovejas con habilidades, estadios, Bot IA, equipos 2v2, cooperativo y espectador.",
+  "version": "1.1.0",
+  "description": "Battleship táctico multijugador de ovejas con sesiones persistentes, estadios, Bot IA, equipos 2v2, cooperativo y espectador.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

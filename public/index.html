@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>🐑 Ovejas al Rescate — Estadios y Ranking</title>
+  <title>🐑 Ovejas al Rescate — Multijugador Online</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
@@ -36,9 +36,9 @@
 
         <label>Modalidad</label>
         <select id="modeSelect">
-          <option value="solo">🐺 Individual vs Lobo Bot IA</option>
-          <option value="teams">🔵🔴 Equipos 2 vs 2 (Azul vs Rojo)</option>
           <option value="ffa">⚔️ Todos contra Todos (2 a 4)</option>
+          <option value="teams">🔵🔴 Equipos 2 vs 2 (Azul vs Rojo)</option>
+          <option value="solo">🐺 Individual vs Lobo Bot IA</option>
           <option value="coop">🤝 Cooperativo Online (2 a 4)</option>
         </select>
 
@@ -81,7 +81,7 @@
           <li><span>⏱️</span> <strong>Cronómetro (30s):</strong> Tienes 30 seg por turno para pensar tu jugada.</li>
           <li><span>🎁</span> <strong>Cofres Dorados:</strong> Te regalan Radar, Bomba, Tractor, Escudo o ⚡ Tiro Extra.</li>
           <li><span>🛡️</span> <strong>Cerca Escudo:</strong> Ponla en tu pradera o la de tu aliado para bloquear 1 tiro.</li>
-          <li><span>🏆</span> <strong>Tabla en Vivo:</strong> Sigue quién va liderando y quién ya fue eliminado.</li>
+          <li><span>🔄</span> <strong>Sesión Propia:</strong> Si recargas o cambias de app en celular, vuelves a tu partida.</li>
         </ul>
       </div>
     </section>
@@ -100,6 +100,7 @@
           <span class="hud-pill timer-pill hidden" id="timerPill">⏱️ 30s</span>
           <span id="shotsBox" class="hud-pill shots-pill hidden">⏳ Turnos: <strong id="shotsVal">0</strong></span>
           <button id="muteBtn" class="mute-btn" title="Silenciar / Activar sonido">🔊</button>
+          <button id="leaveBtn" class="mute-btn" title="Salir de la sala">🚪</button>
         </div>
       </div>
 

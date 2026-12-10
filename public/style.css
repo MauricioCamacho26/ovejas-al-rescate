@@ -54,9 +54,7 @@ select, input {
   background: #0f172a; color: #fff; font-family: inherit; font-size: 16px; font-weight: 700; margin-bottom: 10px;
 }
 
-.arcade-btn, .tool-btn, .tile, .emote-btn, .rival-tab, .mute-btn {
-  touch-action: manipulation;
-}
+.arcade-btn, .tool-btn, .tile, .emote-btn, .rival-tab, .mute-btn { touch-action: manipulation; }
 
 .arcade-btn {
   font-family: 'Fredoka', sans-serif; padding: 10px 14px; border: none; border-radius: 14px;
@@ -208,7 +206,6 @@ select, input {
 .logs { list-style: none; max-height: 175px; overflow-y: auto; font-size: 0.8rem; color: #e2e8f0; }
 .logs li { padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.1); }
 
-/* OPTIMIZACIÓN PARA CELULARES */
 @media (max-width: 640px) {
   body { padding: 8px; }
   .header { gap: 10px; margin-bottom: 12px; }

@@ -1,9 +1,16 @@
 const socket = io();
 
-let myId = null;
+// Sesión única por pestaña/dispositivo (persiste al recargar o reconectar)
+let sessionId = sessionStorage.getItem('ovejas_session_id');
+if (!sessionId) {
+  sessionId = 'sess_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  sessionStorage.setItem('ovejas_session_id', sessionId);
+}
+
+let myId = sessionId;
 let myRole = null;
-let myName = 'Pastor';
-let roomCode = null;
+let myName = sessionStorage.getItem('ovejas_nick') || 'Pastor';
+let roomCode = sessionStorage.getItem('ovejas_room') || null;
 let lastState = null;
 let selectedTool = 'normal';
 let selectedRivalId = null;
@@ -13,6 +20,20 @@ let isMuted = false;
 let placedSheep = [];
 let horizontal = true;
 let lastPhase = null;
+
+// Reconexión automática si el jugador ya estaba en una sala
+socket.on('connect', () => {
+  const savedRoom = sessionStorage.getItem('ovejas_room');
+  const savedRole = sessionStorage.getItem('ovejas_role');
+  if (savedRoom) {
+    socket.emit('joinRoom', {
+      code: savedRoom,
+      asSpectator: savedRole === 'spectator',
+      nickname: myName,
+      sessionId
+    });
+  }
+});
 
 /* =========================================================
    MOTOR DE ANIMACIONES EN CANVAS
@@ -199,6 +220,12 @@ document.getElementById('muteBtn').addEventListener('click', () => {
   document.getElementById('muteBtn').textContent = isMuted ? '🔇' : '🔊';
 });
 
+document.getElementById('leaveBtn').addEventListener('click', () => {
+  sessionStorage.removeItem('ovejas_room');
+  sessionStorage.removeItem('ovejas_role');
+  location.reload();
+});
+
 /* =========================================================
    CONTROLES DE LOBBY Y JUEGO
    ========================================================= */
@@ -213,25 +240,41 @@ modeSelect.addEventListener('change', () => {
 
 document.getElementById('createBtn').addEventListener('click', () => {
   myName = document.getElementById('nickCreate').value.trim() || 'Pastor 1';
+  sessionStorage.setItem('ovejas_nick', myName);
   socket.emit('createRoom', {
     mode: modeSelect.value,
     level: levelSelect.value,
     gridSize: Number(stadiumSelect.value),
-    nickname: myName
+    nickname: myName,
+    sessionId
   });
 });
+
 document.getElementById('joinBtn').addEventListener('click', () => {
   myName = document.getElementById('nickJoin').value.trim() || 'Pastor';
-  socket.emit('joinRoom', { code: document.getElementById('codeInput').value, asSpectator: false, nickname: myName });
-});
-document.getElementById('specBtn').addEventListener('click', () => {
-  myName = document.getElementById('nickJoin').value.trim() || 'Espectador';
-  socket.emit('joinRoom', { code: document.getElementById('codeInput').value, asSpectator: true, nickname: myName });
+  sessionStorage.setItem('ovejas_nick', myName);
+  socket.emit('joinRoom', {
+    code: document.getElementById('codeInput').value,
+    asSpectator: false,
+    nickname: myName,
+    sessionId
+  });
 });
 
-document.getElementById('pickBlueBtn').addEventListener('click', () => socket.emit('switchTeam', { code: roomCode, team: 'blue' }));
-document.getElementById('pickRedBtn').addEventListener('click', () => socket.emit('switchTeam', { code: roomCode, team: 'red' }));
-document.getElementById('startMatchBtn').addEventListener('click', () => socket.emit('startMatch', { code: roomCode }));
+document.getElementById('specBtn').addEventListener('click', () => {
+  myName = document.getElementById('nickJoin').value.trim() || 'Espectador';
+  sessionStorage.setItem('ovejas_nick', myName);
+  socket.emit('joinRoom', {
+    code: document.getElementById('codeInput').value,
+    asSpectator: true,
+    nickname: myName,
+    sessionId
+  });
+});
+
+document.getElementById('pickBlueBtn').addEventListener('click', () => socket.emit('switchTeam', { code: roomCode, team: 'blue', sessionId }));
+document.getElementById('pickRedBtn').addEventListener('click', () => socket.emit('switchTeam', { code: roomCode, team: 'red', sessionId }));
+document.getElementById('startMatchBtn').addEventListener('click', () => socket.emit('startMatch', { code: roomCode, sessionId }));
 
 document.querySelectorAll('.emote-btn').forEach(btn => {
   btn.addEventListener('click', () => socket.emit('sendEmote', { code: roomCode, emoji: btn.dataset.e, senderName: myName }));
@@ -283,17 +326,17 @@ document.getElementById('randomPlaceBtn').addEventListener('click', () => {
 
 document.getElementById('confirmReadyBtn').addEventListener('click', () => {
   if (!lastState || placedSheep.length < lastState.game.sheepSizes.length) return;
-  socket.emit('submitPlacement', { code: roomCode, sheepPlacements: placedSheep });
+  socket.emit('submitPlacement', { code: roomCode, sheepPlacements: placedSheep, sessionId });
 });
 
 document.getElementById('replayBtn').addEventListener('click', () => {
   placedSheep = [];
-  socket.emit('restartGame', { code: roomCode });
+  socket.emit('restartGame', { code: roomCode, sessionId });
 });
 document.getElementById('nextLvlBtn').addEventListener('click', () => {
   placedSheep = [];
   const next = Math.min(3, (lastState?.game?.level || 1) + 1);
-  socket.emit('restartGame', { code: roomCode, nextLevel: next });
+  socket.emit('restartGame', { code: roomCode, nextLevel: next, sessionId });
 });
 
 const toolHints = {
@@ -318,13 +361,21 @@ document.querySelectorAll('.tool-btn').forEach(btn => {
 /* =========================================================
    EVENTOS SOCKET.IO
    ========================================================= */
-socket.on('errorMsg', (msg) => alert(msg));
+socket.on('errorMsg', (msg) => {
+  if (msg === 'No existe esa sala.') {
+    sessionStorage.removeItem('ovejas_room');
+    sessionStorage.removeItem('ovejas_role');
+  }
+  alert(msg);
+});
 
 socket.on('joinedRoom', ({ myId: id, role, state }) => {
   myId = id;
   myRole = role;
   roomCode = state.code;
-  placedSheep = [];
+  sessionStorage.setItem('ovejas_room', roomCode);
+  sessionStorage.setItem('ovejas_role', role);
+
   document.getElementById('lobby').classList.add('hidden');
   document.getElementById('arena').classList.remove('hidden');
 
@@ -548,19 +599,23 @@ function renderState(state) {
     banner.textContent = g.winnerText;
   }
 
+  // Pestañas de rivales / aliados (Jugador vs Jugador)
   const rivalTabs = document.getElementById('rivalTabs');
-  const tabCandidates = myRole === 'spectator' ? g.players : g.players.filter(p => p.id !== myId);
+  const tabCandidates = myRole === 'spectator'
+    ? g.players
+    : g.players.filter(p => p.id !== myId);
 
   if ((g.mode === 'ffa' || g.mode === 'teams' || myRole === 'spectator') && g.mode !== 'coop' && g.phase !== 'lobby') {
     rivalTabs.classList.remove('hidden');
-    if (!selectedRivalId || !tabCandidates.some(r => r.id === selectedRivalId)) {
+    const currentValid = tabCandidates.some(r => r.id === selectedRivalId);
+    if (!selectedRivalId || !currentValid) {
       const firstEnemy = tabCandidates.find(r => r.alive && (!me?.team || r.team !== me.team));
       selectedRivalId = (firstEnemy || tabCandidates[0])?.id || null;
     }
     rivalTabs.innerHTML = tabCandidates.map(r => {
-      const isAlly = me?.team && r.team === me.team;
+      const isAlly = me?.team && r.team === me.team && r.id !== myId;
       const icon = r.team === 'blue' ? '🔵' : (r.team === 'red' ? '🔴' : (r.alive ? '🎯' : '💀'));
-      return `<button class="rival-tab ${r.id === selectedRivalId ? 'active' : ''} ${isAlly ? 'ally' : ''} ${!r.alive ? 'dead' : ''}" data-rid="${r.id}">
+      return `<button type="button" class="rival-tab ${r.id === selectedRivalId ? 'active' : ''} ${isAlly ? 'ally' : ''} ${!r.alive ? 'dead' : ''}" data-rid="${r.id}">
         ${icon} ${r.name} ${isAlly ? '(Aliado)' : ''}
       </button>`;
     }).join('');
@@ -588,16 +643,30 @@ function renderState(state) {
     const showSecret = myRole === 'spectator' && spectatorRevealAll;
     renderGrid('rightGrid', showSecret ? g.enemy.ownGrid : g.enemy.publicGrid, size, g.enemy.radarMarks, [], isMyTurn ? 'attack' : 'none', showSecret, 'ENEMY');
   } else {
-    const targetP = g.players.find(p => p.id === selectedRivalId) || g.players[1] || g.players[0];
+    const targetP = g.players.find(p => p.id === selectedRivalId)
+      || g.players.find(p => p.id !== myId && p.alive)
+      || g.players.find(p => p.id !== myId)
+      || g.players[0];
+
     const isAlly = me?.team && targetP?.team === me.team && targetP.id !== myId;
-    document.getElementById('rightTitle').textContent = `${isAlly ? '🤝 Aliado' : '🎯 Pradera de'} ${targetP?.name || ''}`;
+    document.getElementById('rightTitle').textContent = `${isAlly ? '🤝 Aliado' : '🎯 Pradera de'} ${targetP?.name || 'Rival'}`;
     const showSecret = (myRole === 'spectator' && spectatorRevealAll) || isAlly;
+
     let rightMode = 'none';
     if (isMyTurn && targetP && targetP.alive) {
       if (isAlly && selectedTool === 'shield') rightMode = 'shield';
       else if (!isAlly && targetP.id !== myId && selectedTool !== 'shield') rightMode = 'attack';
     }
-    renderGrid('rightGrid', showSecret ? targetP.ownGrid : targetP.publicGrid, size, targetP.radarMarks, targetP.shields, rightMode, showSecret, targetP.id);
+    renderGrid(
+      'rightGrid',
+      targetP ? (showSecret ? targetP.ownGrid : targetP.publicGrid) : Array.from({ length: size }, () => Array(size).fill(0)),
+      size,
+      targetP?.radarMarks || [],
+      targetP?.shields || [],
+      rightMode,
+      showSecret,
+      targetP?.id || null
+    );
   }
 
   renderLeaderboard(g);
@@ -670,7 +739,7 @@ function renderGrid(containerId, grid, size, radarMarks, shields, interactionMod
         cell.classList.add('clickable');
         cell.addEventListener('mouseenter', () => { clearPreviews(el); cell.classList.add('preview-shield'); });
         cell.addEventListener('mouseleave', () => clearPreviews(el));
-        cell.addEventListener('click', () => socket.emit('placeShield', { code: roomCode, targetId, r, c }));
+        cell.addEventListener('click', () => socket.emit('placeShield', { code: roomCode, targetId, r, c, sessionId }));
       }
 
       if (interactionMode === 'attack' && (selectedTool !== 'normal' || val === 0)) {
@@ -689,7 +758,7 @@ function renderGrid(containerId, grid, size, radarMarks, shields, interactionMod
         cell.addEventListener('mouseleave', () => clearPreviews(el));
         cell.addEventListener('click', () => {
           clearPreviews(el);
-          socket.emit('useAction', { code: roomCode, targetId, r, c, tool: selectedTool });
+          socket.emit('useAction', { code: roomCode, targetId, r, c, tool: selectedTool, sessionId });
         });
       }
 

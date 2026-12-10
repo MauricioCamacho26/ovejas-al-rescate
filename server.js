@@ -13,18 +13,18 @@ const io = new Server(server, {
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-const TURN_DURATION = 30; // Segundos por turno
+const TURN_DURATION = 30;
 
 const STADIUMS = {
-  7:  { name: 'Pradera Chica (7x7)',    sheep: [3, 2, 1],       mud: 2, chests: 3 },
-  9:  { name: 'Estadio Mediano (9x9)',  sheep: [4, 3, 2, 1],    mud: 4, chests: 5 },
-  10: { name: 'Gran Estadio (10x10)',   sheep: [4, 3, 3, 2, 1], mud: 5, chests: 6 }
+  7:  { name: 'Pradera Chica (7x7)',   sheep: [3, 2, 1],       mud: 2, chests: 3 },
+  9:  { name: 'Estadio Mediano (9x9)', sheep: [4, 3, 2, 1],    mud: 4, chests: 5 },
+  10: { name: 'Gran Estadio (10x10)',  sheep: [4, 3, 3, 2, 1], mud: 5, chests: 6 }
 };
 
 const COOP_LEVELS = {
-  1: { name: 'Nivel 1: Pradera Soleada',   extraShots: 12 },
-  2: { name: 'Nivel 2: Bosque Neblinoso',  extraShots: 6 },
-  3: { name: 'Nivel 3: Valle del Lobo',    extraShots: 2 }
+  1: { name: 'Nivel 1: Pradera Soleada',  extraShots: 12 },
+  2: { name: 'Nivel 2: Bosque Neblinoso', extraShots: 6 },
+  3: { name: 'Nivel 3: Valle del Lobo',   extraShots: 2 }
 };
 
 const rooms = new Map();
@@ -37,7 +37,6 @@ function generateCode() {
 }
 
 function createEmptyGrid(size) {
-  // 0: pasto, 1: oveja, 2: fallo, 3: oveja atrapada, 4: lodo oculto, 5: lodo pisado, 6: cofre oculto, 7: cofre abierto
   return Array.from({ length: size }, () => Array(size).fill(0));
 }
 
@@ -63,7 +62,6 @@ function populateExtras(grid, mudCount, chestCount) {
 function generateRandomMeadow(size, sheepSizes, mudCount, chestCount) {
   const grid = createEmptyGrid(size);
   const sheep = [];
-
   for (const len of sheepSizes) {
     let placed = false, guard = 0;
     while (!placed && guard < 600) {
@@ -85,14 +83,14 @@ function generateRandomMeadow(size, sheepSizes, mudCount, chestCount) {
       }
     }
   }
-
   populateExtras(grid, mudCount, chestCount);
   return { grid, sheep, radarMarks: [], shields: [] };
 }
 
-function createPlayerObj(id, name, gridSize, isBot = false, team = null) {
+function createPlayerObj(sessionId, socketId, name, gridSize, isBot = false, team = null) {
   return {
-    id,
+    id: sessionId,
+    socketId,
     name: (name || '').trim().slice(0, 14) || 'Pastor',
     isBot,
     team,
@@ -105,7 +103,7 @@ function createPlayerObj(id, name, gridSize, isBot = false, team = null) {
     ready: isBot,
     alive: true,
     skipTurn: false,
-    disconnected: false
+    connected: true
   };
 }
 
@@ -118,18 +116,18 @@ function addLog(game, msg) {
   if (game.logs.length > 18) game.logs.pop();
 }
 
-function createInitialGame(mode, level, gridSize, hostSocketId, hostName) {
+function createInitialGame(mode, level, gridSize, hostSessionId, hostSocketId, hostName) {
   const size = STADIUMS[gridSize] ? Number(gridSize) : 7;
   const stadium = STADIUMS[size];
   const lvl = Number(level) || 1;
   const coopCfg = COOP_LEVELS[lvl] || COOP_LEVELS[1];
 
   const hostTeam = mode === 'teams' ? 'blue' : null;
-  const host = createPlayerObj(hostSocketId, hostName || 'Pastor 1', size, false, hostTeam);
+  const host = createPlayerObj(hostSessionId, hostSocketId, hostName || 'Pastor 1', size, false, hostTeam);
   const players = [host];
 
   if (mode === 'solo') {
-    const bot = createPlayerObj('BOT', 'Lobo Bot IA', size, true, null);
+    const bot = createPlayerObj('BOT', null, 'Lobo Bot IA', size, true, null);
     const botM = generateRandomMeadow(size, stadium.sheep, stadium.mud, stadium.chests);
     bot.grid = botM.grid;
     bot.sheep = botM.sheep;
@@ -141,7 +139,6 @@ function createInitialGame(mode, level, gridSize, hostSocketId, hostName) {
     : null;
 
   const baseCoopShots = Math.floor(size * size * 0.45) + coopCfg.extraShots;
-
   const titles = {
     solo: `Individual • ${stadium.name}`,
     ffa: `Todos contra Todos • ${stadium.name}`,
@@ -242,9 +239,6 @@ function triggerDynamicWeather(room) {
   }
 }
 
-/* =========================================================
-   CRONÓMETRO DE TURNO EN SERVIDOR
-   ========================================================= */
 function stopRoomTimer(room) {
   if (room.timerInterval) {
     clearInterval(room.timerInterval);
@@ -271,9 +265,7 @@ function startRoomTimer(room) {
     room.game.turnSecondsLeft -= 1;
     io.to(room.code).emit('timerTick', { seconds: room.game.turnSecondsLeft });
 
-    if (room.game.turnSecondsLeft <= 0) {
-      autoPlayOnTimeout(room);
-    }
+    if (room.game.turnSecondsLeft <= 0) autoPlayOnTimeout(room);
   }, 1000);
 }
 
@@ -282,12 +274,10 @@ function autoPlayOnTimeout(room) {
   const actor = g.players[g.turnIdx];
   if (!actor) return;
 
-  let targetObj = null;
-  if (g.mode === 'coop') {
-    targetObj = g.enemy;
-  } else {
-    targetObj = g.players.find(p => p.alive && p.id !== actor.id && (g.mode !== 'teams' || p.team !== actor.team));
-  }
+  let targetObj = g.mode === 'coop'
+    ? g.enemy
+    : g.players.find(p => p.alive && p.id !== actor.id && (g.mode !== 'teams' || p.team !== actor.team));
+
   if (!targetObj) return;
 
   const size = g.gridSize;
@@ -378,7 +368,6 @@ function performAttack(room, actor, targetObj, r, c, tool) {
   const g = room.game;
   const abilities = g.mode === 'coop' ? g.sharedAbilities : actor.abilities;
 
-  // 1) PERRO RADAR
   if (tool === 'radar') {
     if (!abilities || abilities.radar <= 0) return;
     abilities.radar -= 1;
@@ -403,7 +392,6 @@ function performAttack(room, actor, targetObj, r, c, tool) {
     return;
   }
 
-  // 2) BOMBA (+), TRACTOR (3 en línea) o NORMAL
   let coords = [[r, c]];
   let fxKind = null;
   if (tool === 'bomb') {
@@ -455,12 +443,12 @@ function performAttack(room, actor, targetObj, r, c, tool) {
     actor.skipTurn = true;
   }
 
-  if (fxKind === 'bomb') addLog(g, `💣 ${actor.name} lanzó BOMBA en ${coordLabel(r, c)} (${hits} ovejas, ${chests} cofres).`);
-  else if (fxKind === 'tractor') addLog(g, `🚜 ${actor.name} pasó el TRACTOR en ${coordLabel(r, c)} (${hits} ovejas, ${chests} cofres).`);
-  else if (shieldsBroken > 0) addLog(g, `🛡️ ¡Una Cerca Protectora bloqueó el tiro de ${actor.name} en ${coordLabel(r, c)}!`);
-  else if (hits > 0) addLog(g, `🐑 ${actor.name} encontró una oveja en ${coordLabel(r, c)}!`);
+  if (fxKind === 'bomb') addLog(g, `💣 ${actor.name} lanzó BOMBA en ${targetObj.name} (${coordLabel(r, c)}).`);
+  else if (fxKind === 'tractor') addLog(g, `🚜 ${actor.name} pasó TRACTOR en ${targetObj.name} (${coordLabel(r, c)}).`);
+  else if (shieldsBroken > 0) addLog(g, `🛡️ ¡Una Cerca Escudo bloqueó a ${actor.name} en ${coordLabel(r, c)}!`);
+  else if (hits > 0) addLog(g, `🐑 ${actor.name} encontró una oveja de ${targetObj.name} en ${coordLabel(r, c)}!`);
   else if (muds > 0) addLog(g, `🟤 ${actor.name} pisó lodo en ${coordLabel(r, c)}!`);
-  else if (chests === 0) addLog(g, `🌿 ${actor.name} buscó en ${coordLabel(r, c)}: solo pasto.`);
+  else if (chests === 0) addLog(g, `🌿 ${actor.name} buscó en ${targetObj.name} (${coordLabel(r, c)}): solo pasto.`);
 
   const endFx = checkGameEnd(room);
   const finalFx = endFx || fxKind || (shieldsBroken > 0 ? 'shield_break' : (chests > 0 ? 'chest' : (hits > 0 ? 'hit' : (muds > 0 ? 'mud' : 'miss'))));
@@ -526,7 +514,7 @@ function runBotTurn(room) {
   let extraTurn = false;
 
   if (res.type === 'shield_break') {
-    addLog(g, `🛡️ ¡Tu Cerca Protectora en ${lbl} bloqueó al Lobo Bot!`);
+    addLog(g, `🛡️ ¡Tu Cerca Escudo en ${lbl} bloqueó al Lobo Bot!`);
   } else if (res.type === 'hit') {
     bot.hitsDealt += 1;
     addLog(g, `🐺 Lobo Bot encontró una oveja en ${lbl}!${res.newlyFound ? ' (¡Oveja completa!)' : ''}`);
@@ -570,7 +558,7 @@ function getPublicState(room) {
 
   return {
     code: room.code,
-    hostId: room.hostId,
+    hostId: room.hostSessionId,
     spectatorCount: room.spectators.size,
     game: {
       mode: g.mode,
@@ -594,6 +582,7 @@ function getPublicState(room) {
         team: p.team,
         ready: p.ready,
         alive: p.alive,
+        connected: p.connected,
         hitsDealt: p.hitsDealt,
         abilities: p.abilities,
         radarMarks: p.radarMarks,
@@ -618,31 +607,55 @@ function getPublicState(room) {
   };
 }
 
+function findPlayerBySocketOrSession(room, socketId, sessionId) {
+  return room.game.players.find(p => (sessionId && p.id === sessionId) || p.socketId === socketId);
+}
+
 io.on('connection', (socket) => {
-  socket.on('createRoom', ({ mode, level, gridSize, nickname }) => {
+  socket.on('createRoom', ({ mode, level, gridSize, nickname, sessionId }) => {
+    const sid = sessionId || socket.id;
     const code = generateCode();
     const room = {
       code,
-      hostId: socket.id,
+      hostSessionId: sid,
       spectators: new Set(),
       timerInterval: null,
-      game: createInitialGame(mode, level, gridSize, socket.id, nickname)
+      cleanupTimeout: null,
+      game: createInitialGame(mode, level, gridSize, sid, socket.id, nickname)
     };
     rooms.set(code, room);
     socket.join(code);
-    socket.emit('joinedRoom', { myId: socket.id, role: 'player', state: getPublicState(room) });
+    socket.emit('joinedRoom', { myId: sid, role: 'player', state: getPublicState(room) });
   });
 
-  socket.on('joinRoom', ({ code, asSpectator, nickname }) => {
+  socket.on('joinRoom', ({ code, asSpectator, nickname, sessionId }) => {
+    const sid = sessionId || socket.id;
     const clean = (code || '').trim().toUpperCase();
     const room = rooms.get(clean);
     if (!room) return socket.emit('errorMsg', 'No existe esa sala.');
 
+    if (room.cleanupTimeout) {
+      clearTimeout(room.cleanupTimeout);
+      room.cleanupTimeout = null;
+    }
+
     socket.join(clean);
+
+    // Reconexión automática si la sesión ya estaba en la sala
+    const existing = room.game.players.find(p => p.id === sid);
+    if (existing) {
+      existing.socketId = socket.id;
+      existing.connected = true;
+      addLog(room.game, `🔄 ${existing.name} se reconectó a la sala.`);
+      socket.emit('joinedRoom', { myId: sid, role: 'player', state: getPublicState(room) });
+      io.to(clean).emit('stateUpdate', getPublicState(room));
+      return;
+    }
+
     if (asSpectator) {
       room.spectators.add(socket.id);
       addLog(room.game, `👁️ ${nickname || 'Un espectador'} entró a ver la partida.`);
-      socket.emit('joinedRoom', { myId: socket.id, role: 'spectator', state: getPublicState(room) });
+      socket.emit('joinedRoom', { myId: sid, role: 'spectator', state: getPublicState(room) });
       io.to(clean).emit('stateUpdate', getPublicState(room));
       return;
     }
@@ -659,17 +672,17 @@ io.on('connection', (socket) => {
       team = blues <= reds ? 'blue' : 'red';
     }
 
-    const newPlayer = createPlayerObj(socket.id, nickname || `Pastor ${g.players.length + 1}`, g.gridSize, false, team);
+    const newPlayer = createPlayerObj(sid, socket.id, nickname || `Pastor ${g.players.length + 1}`, g.gridSize, false, team);
     g.players.push(newPlayer);
     addLog(g, `🐑 ${newPlayer.name} se unió a la sala (${g.players.length}/4).`);
-    socket.emit('joinedRoom', { myId: socket.id, role: 'player', state: getPublicState(room) });
+    socket.emit('joinedRoom', { myId: sid, role: 'player', state: getPublicState(room) });
     io.to(clean).emit('stateUpdate', getPublicState(room));
   });
 
-  socket.on('switchTeam', ({ code, team }) => {
+  socket.on('switchTeam', ({ code, team, sessionId }) => {
     const room = rooms.get(code);
     if (!room || room.game.mode !== 'teams' || room.game.phase !== 'lobby') return;
-    const p = room.game.players.find(pl => pl.id === socket.id);
+    const p = findPlayerBySocketOrSession(room, socket.id, sessionId);
     if (!p || (team !== 'blue' && team !== 'red')) return;
     p.team = team;
     io.to(code).emit('stateUpdate', getPublicState(room));
@@ -681,9 +694,12 @@ io.on('connection', (socket) => {
     io.to(code).emit('emoteEvent', { emoji, senderName: senderName || 'Alguien' });
   });
 
-  socket.on('startMatch', ({ code }) => {
+  socket.on('startMatch', ({ code, sessionId }) => {
     const room = rooms.get(code);
-    if (!room || socket.id !== room.hostId) return;
+    if (!room) return;
+    const caller = findPlayerBySocketOrSession(room, socket.id, sessionId);
+    if (!caller || caller.id !== room.hostSessionId) return;
+
     const g = room.game;
     if (g.players.length < 2) return socket.emit('errorMsg', 'Necesitan al menos 2 jugadores.');
 
@@ -704,11 +720,11 @@ io.on('connection', (socket) => {
     io.to(code).emit('stateUpdate', getPublicState(room));
   });
 
-  socket.on('submitPlacement', ({ code, sheepPlacements }) => {
+  socket.on('submitPlacement', ({ code, sheepPlacements, sessionId }) => {
     const room = rooms.get(code);
     if (!room || room.game.phase !== 'setup') return;
     const g = room.game;
-    const p = g.players.find(pl => pl.id === socket.id);
+    const p = findPlayerBySocketOrSession(room, socket.id, sessionId);
     if (!p || p.ready) return;
 
     const grid = createEmptyGrid(g.gridSize);
@@ -738,12 +754,13 @@ io.on('connection', (socket) => {
     io.to(code).emit('stateUpdate', getPublicState(room));
   });
 
-  socket.on('placeShield', ({ code, targetId, r, c }) => {
+  socket.on('placeShield', ({ code, targetId, r, c, sessionId }) => {
     const room = rooms.get(code);
     if (!room || room.game.phase !== 'playing') return;
     const g = room.game;
     const actor = g.players[g.turnIdx];
-    if (!actor || actor.id !== socket.id || g.mode === 'coop') return;
+    const caller = findPlayerBySocketOrSession(room, socket.id, sessionId);
+    if (!actor || !caller || actor.id !== caller.id || g.mode === 'coop') return;
 
     const target = g.players.find(pl => pl.id === targetId && pl.alive);
     if (!target) return;
@@ -763,36 +780,50 @@ io.on('connection', (socket) => {
     io.to(code).emit('stateUpdate', getPublicState(room));
   });
 
-  socket.on('useAction', ({ code, targetId, r, c, tool }) => {
+  socket.on('useAction', ({ code, targetId, r, c, tool, sessionId }) => {
     const room = rooms.get(code);
     if (!room || room.game.phase !== 'playing') return;
 
     const g = room.game;
     const actor = g.players[g.turnIdx];
-    if (!actor || actor.id !== socket.id) return;
+    const caller = findPlayerBySocketOrSession(room, socket.id, sessionId);
+    if (!actor || !caller || actor.id !== caller.id) return;
 
-    const targetObj = g.mode === 'coop'
-      ? g.enemy
-      : g.players.find(pl => {
-          if (pl.id !== targetId || pl.id === actor.id || !pl.alive) return false;
+    let targetObj = null;
+    if (g.mode === 'coop') {
+      targetObj = g.enemy;
+    } else {
+      targetObj = g.players.find(pl => {
+        if (pl.id !== targetId || pl.id === actor.id || !pl.alive) return false;
+        if (g.mode === 'teams' && pl.team === actor.team) return false;
+        return true;
+      });
+      if (!targetObj) {
+        targetObj = g.players.find(pl => {
+          if (pl.id === actor.id || !pl.alive) return false;
           if (g.mode === 'teams' && pl.team === actor.team) return false;
           return true;
         });
+      }
+    }
 
     if (!targetObj) return;
     performAttack(room, actor, targetObj, r, c, tool);
   });
 
-  socket.on('restartGame', ({ code, nextLevel }) => {
+  socket.on('restartGame', ({ code, nextLevel, sessionId }) => {
     const room = rooms.get(code);
-    if (!room || socket.id !== room.hostId) return;
+    if (!room) return;
+    const caller = findPlayerBySocketOrSession(room, socket.id, sessionId);
+    if (!caller || caller.id !== room.hostSessionId) return;
+
     stopRoomTimer(room);
     const oldG = room.game;
     const lvl = nextLevel ? Number(nextLevel) : oldG.level;
-    const fresh = createInitialGame(oldG.mode, lvl, oldG.gridSize, room.hostId, oldG.players[0]?.name);
+    const fresh = createInitialGame(oldG.mode, lvl, oldG.gridSize, room.hostSessionId, socket.id, oldG.players[0]?.name);
 
     if (oldG.mode !== 'solo') {
-      fresh.players = oldG.players.map(p => createPlayerObj(p.id, p.name, oldG.gridSize, false, p.team));
+      fresh.players = oldG.players.map(p => createPlayerObj(p.id, p.socketId, p.name, oldG.gridSize, false, p.team));
       fresh.phase = oldG.mode === 'coop' ? 'playing' : 'setup';
     }
     room.game = fresh;
@@ -806,18 +837,24 @@ io.on('connection', (socket) => {
         room.spectators.delete(socket.id);
         io.to(code).emit('stateUpdate', getPublicState(room));
       } else {
-        const idx = room.game.players.findIndex(p => p.id === socket.id);
-        if (idx !== -1) {
-          room.game.players[idx].disconnected = true;
-          addLog(room.game, `⚠️ ${room.game.players[idx].name} se desconectó.`);
+        const p = room.game.players.find(pl => pl.socketId === socket.id);
+        if (p) {
+          p.connected = false;
+          addLog(room.game, `⚠️ ${p.name} perdió conexión (puede volver con el código).`);
           io.to(code).emit('stateUpdate', getPublicState(room));
         }
       }
 
-      const humansOnline = room.game.players.some(p => !p.isBot && !p.disconnected);
-      if (!humansOnline && room.spectators.size === 0) {
-        stopRoomTimer(room);
-        rooms.delete(code);
+      const humansOnline = room.game.players.some(p => !p.isBot && p.connected);
+      if (!humansOnline && room.spectators.size === 0 && !room.cleanupTimeout) {
+        // Espera 2 minutos antes de borrar la sala por si alguien recarga en celular
+        room.cleanupTimeout = setTimeout(() => {
+          const stillEmpty = !room.game.players.some(p => !p.isBot && p.connected) && room.spectators.size === 0;
+          if (stillEmpty) {
+            stopRoomTimer(room);
+            rooms.delete(code);
+          }
+        }, 120000);
       }
     });
   });
@@ -825,5 +862,5 @@ io.on('connection', (socket) => {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🐑 Ovejas al Rescate v4 corriendo en puerto ${PORT}`);
+  console.log(`🐑 Ovejas al Rescate v5 (Sesiones + PvP) en puerto ${PORT}`);
 });
